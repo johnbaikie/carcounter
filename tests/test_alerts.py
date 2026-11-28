@@ -138,17 +138,33 @@ a.check()
 assert take() == []
 settings['ALERT_PROBLEMS'] = True
 
-# power: mains lost via UPS monitor, battery low, restored
-world['ups'] = {'ac': False, 'volts': 3.9, 'pct': 80}
+# power: flicker (a few seconds on battery) is ignored
+world['ups'] = {'ac': False, 'volts': 3.9, 'pct': 80, 'on_battery_s': 4}
+a.check()
+assert take() == [], 'flicker ignored'
+world['ups'] = {'ac': True, 'volts': 4.1, 'pct': 80, 'on_battery_s': 0}
+a.check()
+assert take() == []
+# mains lost for real (>= 60 s on battery), battery low, restored
+world['ups'] = {'ac': False, 'volts': 3.9, 'pct': 80, 'on_battery_s': 61}
 a.check()
 m = take()
 assert len(m) == 1 and 'Mains power lost' in m[0][1] and m[0][2] == 1, m
-world['ups'] = {'ac': False, 'volts': 3.4, 'pct': 25}
+world['ups'] = {'ac': False, 'volts': 3.4, 'pct': 25, 'on_battery_s': 300}
 a.check()
 assert 'Battery low' in take()[0][1]
-world['ups'] = {'ac': True, 'volts': 4.1, 'pct': 30}
+_t0 = NOW[0]
+world['ups'] = {'ac': True, 'volts': 4.1, 'pct': 30, 'on_battery_s': 0}
 a.check()
+assert take() == [], 'mains must be steady before "back"'
+world['ups'] = {'ac': False, 'volts': 3.9, 'pct': 30, 'on_battery_s': 2}      # flickers off again
+NOW[0] = _t0 + timedelta(seconds=30); a.check()
+world['ups'] = {'ac': True, 'volts': 4.1, 'pct': 30, 'on_battery_s': 0}
+NOW[0] = _t0 + timedelta(seconds=60); a.check()
+assert take() == [], 'flicker restarts the steady timer'
+NOW[0] = _t0 + timedelta(seconds=125); a.check()
 assert [x[1] for x in take()] == ['Mains power is back.']
+NOW[0] = _t0
 world['ups'] = None
 # power from the counter's health log when the UPS monitor isn't running
 health(ac_power='0', battery_v='3.8', battery_pct='70')

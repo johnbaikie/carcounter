@@ -26,6 +26,7 @@ import carcount_data as cd
 API = 'https://api.pushover.net/1/messages.json'
 STATE_PATH = Path('/home/carcount/.local/share/carcount/alerts-state.json')
 CHECK_EVERY_S = 30
+MAINS_STEADY_S = 60         # mains alerts only after this long on battery / back on mains (ignores flicker)
 SAVE_EVERY_S = 300          # also how precisely "last seen" is known after a power cut
 RETRY_FOR_S = 6 * 3600      # keep retrying unsent messages (network down) this long
 DASHBOARD = 'http://carcounter:8080/'
@@ -134,6 +135,7 @@ def at(day, hhmm):
 class Alerts:
     def __init__(self, dry=False):
         self.dry = dry
+        self.ac_since = None        # when mains was first seen back (debounce)
         try:
             self.state = json.loads(STATE_PATH.read_text())
         except (OSError, ValueError):
@@ -300,9 +302,22 @@ class Alerts:
             volts, pct = (num(fresh.get('battery_v')), num(fresh.get('battery_pct'))) if fresh else (None, None)
         on_batt = ac is not None and not ac
         batt = ' '.join(x for x in (f'{volts:.2f} V' if volts else '', f'{pct:.0f}%' if pct is not None else '') if x)
-        self.condition('mains', W, on_batt, 0, POWER, f'Mains power lost - running on battery ({batt or "level unknown"}).',
+        # Debounce: a weak supply can flick the UPS between mains and battery every few seconds.
+        # "Lost" needs MAINS_STEADY_S continuously on battery (the monitor's on_battery_s);
+        # "back" needs mains seen steadily for MAINS_STEADY_S across our checks.
+        ts = datetime.now().timestamp()
+        if ac:
+            self.ac_since = self.ac_since or ts
+        else:
+            self.ac_since = None
+        if 'mains' in self.state['sent']:
+            mains_out = not (ac and ts - self.ac_since >= MAINS_STEADY_S)
+        else:
+            on_for = (ups or {}).get('on_battery_s')
+            mains_out = on_batt and (on_for is None or on_for >= MAINS_STEADY_S)
+        self.condition('mains', W, mains_out, 0, POWER, f'Mains power lost - running on battery ({batt or "level unknown"}).',
                        'Mains power is back.', priority=1)
-        self.condition('battery', W, on_batt and pct is not None and pct <= cfg['ALERT_BATTERY_PCT'], 0, POWER,
+        self.condition('battery', W, mains_out and pct is not None and pct <= cfg['ALERT_BATTERY_PCT'], 0, POWER,
                        f'Battery low: {batt}. The Pi shuts down safely when it is nearly empty.', None, priority=1)
 
         # ---- highlights
