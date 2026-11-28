@@ -5,6 +5,8 @@ import sys, logging; sys.path.insert(0, os.path.join(os.path.dirname(os.path.abs
 import carcounter as cc
 logging.basicConfig(level=logging.WARNING)
 cc.count_existing_today = lambda: 0
+for _k, _s in cc.cd.SETTING.items():     # test the defaults, not this Pi's config.json
+    setattr(cc, _k, _s['default'])
 class FW:
     def __init__(s): s.rows=[]
     def photo(s, ev): pass
@@ -32,6 +34,23 @@ d.recalibrate(); assert d.cal == []
 for _ in range(400): t += .01; d.feed(t, 600, 3000)
 assert d.baseline == 600
 print('calibration OK')
+# Luna can't range (dist 0): calibration never makes 0 cm the baseline (was: 'blocked below -30 cm')
+d, w = sim([(500, 0, 93)], (0, 105)); assert d.baseline is None and w.rows == [], (d.baseline, w.rows)
+d, w = sim([], (0, 65535)); assert d.baseline is None          # saturated isn't a distance either
+# ...but in no-target mode a car lifting amp over MIN_AMP still counts, even with dist 0
+d, w = sim([(500, 0, 92), (150, 0, 130), (500, 0, 92), (120, 0, 118), (500, 0, 92)], (0, 92))
+assert len(w.rows) == 2 and d.baseline is None, (w.rows, d.baseline)
+# a long dist-0 blockage is never adopted as a 0 cm baseline
+cc.STUCK_S = 60
+d, w = sim([(500, 0, 92), (8000, 0, 110), (500, 0, 92)], (0, 92))
+assert d.baseline is None and len(w.rows) == 1, (d.baseline, w.rows)
+# with a real target, dist 0 frames = signal lost = blocked (a car absorbing the beam still counts)
+d, w = sim([(100, 850, 3000), (40, 0, 120), (100, 850, 3000)], B); assert len(w.rows) == 1
+# daylight noise: single-frame blips over MIN_AMP every 0.5 s must not keep an event open forever
+noise = [(49, 0, 95), (1, 0, 101)] * 40          # 40 s of background with blips
+d, w = sim(noise + [(150, 0, 130)] + noise + [(150, 0, 125)] + noise, (0, 92))
+assert len(w.rows) == 2 and all(r['t_last'] - r['t'] < 3 for r in w.rows), [(r['t_last'] - r['t']) for r in w.rows]
+print('no-reading OK')
 
 # schedule: sim timestamps start at the epoch; build windows around that local time
 from datetime import datetime, timedelta

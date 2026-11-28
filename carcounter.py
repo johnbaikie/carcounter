@@ -8,7 +8,9 @@ Detection
     range) it runs in "no-target" mode and counts any return closer than
     NO_TARGET_TRIGGER_CM instead.
   * A frame is "blocked" if the return is shorter than baseline - MARGIN_CM, or the
-    signal is lost (amp < MIN_AMP). TRIGGER_FRAMES consecutive blocked frames = one
+    signal is lost. A distance is only trusted (baseline, re-baseline, adopting a parked
+    object) if MIN_AMP <= amp < 65535 and dist > 0 - the TF-Luna sends dist 0 when it
+    can't range. In no-target mode any return over MIN_AMP counts, dist 0 included. TRIGGER_FRAMES consecutive blocked frames = one
     event. The event ends after REARM_S of clear frames, so a long blockage is
     still only one event.
   * Baseline tracks slow drift while clear, and re-baselines if the scene changes
@@ -302,6 +304,14 @@ class Writer:
 
 
 # ====================================================================== sensor
+SATURATED_AMP = 65535       # TF-Luna: signal saturated, distance not valid
+
+
+def ok(dist, amp):
+    """A real measurement: strong enough, not saturated, and not the dist=0 'no reading' code."""
+    return MIN_AMP <= amp < SATURATED_AMP and dist > 0
+
+
 class SensorTimeout(Exception):
     pass
 
@@ -382,7 +392,7 @@ class Detector:
 
     def calibrate(self, samples):
         self.cal = None
-        valid = [d for _, d, a in samples if a >= MIN_AMP]
+        valid = [d for _, d, a in samples if ok(d, a)]
         frac = len(valid) / max(len(samples), 1)
         if frac >= MIN_VALID_FRACTION:
             self.baseline = float(statistics.median(valid))
@@ -395,13 +405,15 @@ class Detector:
 
     def is_blocked(self, dist, amp):
         if self.baseline is None:
+            # any return, even the dist=0 'can't range' code: with nothing across the road the
+            # signal is weak, and a passing car lifts amp over MIN_AMP even if no distance comes back
             return amp >= MIN_AMP and dist < NO_TARGET_TRIGGER_CM
-        return amp < MIN_AMP or dist < self.baseline - MARGIN_CM
+        return not ok(dist, amp) or dist < self.baseline - MARGIN_CM
 
     # ---------------------------------------------------------- per frame
     def feed(self, t, dist, amp):
         self.n_frames += 1
-        valid = amp >= MIN_AMP
+        valid = ok(dist, amp)
         self.n_valid += valid
         self.last = (dist, amp)
         if self.cal is not None:
@@ -414,14 +426,19 @@ class Detector:
         blocked = self.is_blocked(dist, amp)
 
         if blocked:
-            self.clear_since = None
             self.rebase.clear()
             if self.armed:
+                self.clear_since = None
                 self.blocked_run += 1
                 self.pending.append((t, dist, amp))
                 if self.blocked_run >= TRIGGER_FRAMES:
                     self._start_event()
             else:
+                # keep the event going only on TRIGGER_FRAMES blocked in a row, so single-frame
+                # noise blips (daylight lifts the no-target noise to ~MIN_AMP) can't stop it ending
+                self.blocked_run += 1
+                if self.blocked_run >= TRIGGER_FRAMES:
+                    self.clear_since = None
                 self._extend_event(t, dist, amp)
                 self._check_stuck(t, dist, amp)
         else:
@@ -450,9 +467,9 @@ class Detector:
             self.count_day, self.count = today, 0
         self.count += 1
         self.n_events += 1
-        dists = [d for _, d, a in self.pending if a >= MIN_AMP]
+        dists = [d for _, d, a in self.pending if ok(d, a)]
         # trigger distance/strength: first frame with a valid return (car body), else the first frame
-        td, ta = next(((d, a) for _, d, a in self.pending if a >= MIN_AMP), (d0, a0))
+        td, ta = next(((d, a) for _, d, a in self.pending if ok(d, a)), (d0, a0))
         self.event = {'t': t0, 't_last': self.pending[-1][0], 'count': self.count,
                       'dist': td, 'amp': ta, 'min_dist': min(dists) if dists else None,
                       'baseline': self.baseline}
@@ -471,7 +488,7 @@ class Detector:
     def _extend_event(self, t, dist, amp):
         ev = self.event
         ev['t_last'] = t
-        if amp >= MIN_AMP and (ev['min_dist'] is None or dist < ev['min_dist']):
+        if ok(dist, amp) and (ev['min_dist'] is None or dist < ev['min_dist']):
             ev['min_dist'] = dist
 
     def _end_event(self):
@@ -517,7 +534,7 @@ class Detector:
         dur = t - self.event['t']
         if dur < STUCK_S:
             return
-        ds = [d for _, d, a in self.recent if a >= MIN_AMP]
+        ds = [d for _, d, a in self.recent if ok(d, a)]
         if len(ds) > 0.8 * len(self.recent) and max(ds) - min(ds) <= STUCK_SPREAD_CM:
             new = float(statistics.median(ds))
             log.warning('Beam blocked %.0f s by a steady object at %.0f cm - adopting it as baseline', dur, new)

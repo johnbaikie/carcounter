@@ -737,8 +737,8 @@ async function poll() {{
     const d = await r.json();
     const $ = id => document.getElementById(id);
     if (!d.time) {{ $('l-state').textContent = 'offline'; $('l-base').textContent = 'Counter not running or no sensor data.'; return; }}
-    const lost = d.amp < d.min_amp;
-    $('l-dist').textContent = lost ? 'lost' : d.dist + ' cm';
+    const lost = d.amp < d.min_amp || d.amp >= 65535 || d.dist <= 0;   // dist 0 = Luna 'no reading'
+    $('l-dist').textContent = lost ? 'no reading' : d.dist + ' cm';
     $('l-amp').textContent = d.amp;
     $('l-thr').textContent = d.threshold + ' cm';
     $('l-thr-label').textContent = d.baseline === null ? 'counts below (no target)' : 'counts below';
