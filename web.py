@@ -84,6 +84,14 @@ svg .pt,svg .guide{visibility:hidden}
 svg .guide{stroke:var(--axis);stroke-width:1}
 svg g.col:hover .pt,svg g.col:hover .guide{visibility:visible}
 svg .hit{fill:transparent}
+svg .line.thin{stroke-width:1.5;opacity:.8}
+.wkc svg .line:not(.thin){stroke-width:2.5}
+.wkc svg .line{transition:opacity .15s}
+.lg{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:13px;color:var(--ink2);margin-top:6px}
+.lg span{display:inline-flex;align-items:center;gap:6px;cursor:default}
+.lg i{display:inline-block;width:16px;height:2px;border-radius:1px}
+.lg i.now{height:4px}
+.lg b{color:var(--ink);font-weight:600}
 .photos{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px}
 .photos figure{margin:0}
 .photos img{width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:6px;background:var(--grid);display:block}
@@ -236,16 +244,17 @@ def photo_url(path, kind='file'):
     return None
 
 
-def line_chart(values, labels, tips, label_every=1, height=170, upto=None, ymax=None):
-    """Single-series line chart as inline SVG. Hovering a column shows a guide line,
-    a marker and a tooltip (<title>). `upto` = number of points to draw (e.g. hours so far
-    today); None values are gaps (no data); `ymax` fixes the top of the scale."""
+def line_chart(values, labels, tips, label_every=1, height=170, upto=None, ymax=None, extra=(), cls=''):
+    """Line chart as inline SVG. Hovering a column shows a guide line, a marker and a
+    tooltip (<title>). `upto` = number of points to draw (e.g. hours so far today); None
+    values are gaps (no data); `ymax` fixes the top of the scale. `extra` = [(values, css
+    class)] drawn as thin lines underneath the main series; `cls` = main series' css class."""
     n = len(values)
     upto = n if upto is None else max(1, min(upto, n))
     W, H, left, right, top, bottom = 480, height, 28, 10, 10, 22
     pw, ph = W - left - right, H - top - bottom
     if ymax is None:
-        vmax = max([v for v in values if v is not None] + [1])
+        vmax = max([v for v in values if v is not None] + [v for ev, _ in extra for v in ev if v is not None] + [1])
         step = max(1, -(-int(vmax) // 4))   # ~4 gridlines, integer steps
         ymax = step * -(-int(vmax) // step)
     else:
@@ -261,6 +270,9 @@ def line_chart(values, labels, tips, label_every=1, height=170, upto=None, ymax=
     out.append(f'<line class="axis" x1="{left}" x2="{W - right}" y1="{top + ph}" y2="{top + ph}"/>')
     for i in range(0, n, label_every):
         out.append(f'<text x="{xs[i]:.1f}" y="{H - 6}" text-anchor="middle">{esc(labels[i])}</text>')
+    for ev, ecls in extra:   # comparison series: plain thin lines, under the main one
+        pts = ' '.join(f'{xs[i]:.1f},{top + ph - ph * min(v, ymax) / ymax:.1f}' for i, v in enumerate(ev) if v is not None)
+        out.append(f'<polyline class="line thin {ecls}" points="{pts}"/>')
     # one polyline per run of consecutive values (None = gap)
     runs, cur = [], []
     for i in range(upto):
@@ -274,18 +286,18 @@ def line_chart(values, labels, tips, label_every=1, height=170, upto=None, ymax=
         runs.append(cur)
     for run in runs:
         pts = ' '.join(f'{xs[i]:.1f},{ys[i]:.1f}' for i in run)
-        out.append(f'<polygon class="area" points="{xs[run[0]]:.1f},{top + ph} {pts} {xs[run[-1]]:.1f},{top + ph}"/>')
-        out.append(f'<polyline class="line" points="{pts}"/>' if len(run) > 1 else
-                   f'<circle class="end" cx="{xs[run[0]]:.1f}" cy="{ys[run[0]]:.1f}" r="3"/>')
+        out.append(f'<polygon class="area {cls}" points="{xs[run[0]]:.1f},{top + ph} {pts} {xs[run[-1]]:.1f},{top + ph}"/>')
+        out.append(f'<polyline class="line {cls}" points="{pts}"/>' if len(run) > 1 else
+                   f'<circle class="end {cls}" cx="{xs[run[0]]:.1f}" cy="{ys[run[0]]:.1f}" r="3"/>')
     if runs:   # latest point always marked; others appear on hover
         i = runs[-1][-1]
-        out.append(f'<circle class="end" cx="{xs[i]:.1f}" cy="{ys[i]:.1f}" r="4"/>')
+        out.append(f'<circle class="end {cls}" cx="{xs[i]:.1f}" cy="{ys[i]:.1f}" r="4"/>')
     for i in range(upto):
         if ys[i] is None:
             continue
         out.append(f'<g class="col"><title>{esc(tips[i])}</title>'
                    f'<line class="guide" x1="{xs[i]:.1f}" x2="{xs[i]:.1f}" y1="{top}" y2="{top + ph}"/>'
-                   f'<circle class="pt" cx="{xs[i]:.1f}" cy="{ys[i]:.1f}" r="4"/>'
+                   f'<circle class="pt {cls}" cx="{xs[i]:.1f}" cy="{ys[i]:.1f}" r="4"/>'
                    f'<rect class="hit" x="{left + i * col:.1f}" y="{top}" width="{col:.1f}" height="{ph + bottom}"/></g>')
     out.append('</svg>')
     return ''.join(out)
@@ -297,6 +309,44 @@ def hourly_chart(rows, day):
     return line_chart(h, [f'{i:02d}' for i in range(24)],
                      [f'{day} {i:02d}:00–{i:02d}:59 · {n} car{"s" * (n != 1)}' for i, n in enumerate(h)],
                      label_every=3, upto=upto)
+
+
+WEEK_BACK = 3   # earlier same-weekdays drawn under today (today + 3 = 4 colours, the most that stay distinct)
+WEEK_COLORS = [   # (light, dark) by weeks back: today, 1, 2, 3 - dataviz reference categorical slots 1-4
+    ('#257de0', '#338ced'), ('#f47230', '#e76624'), ('#00b894', '#00a888'), ('#f2a600', '#d28e05')]
+WEEK_CSS = (':root{' + ''.join(f'--wk{i}:{l};' for i, (l, _) in enumerate(WEEK_COLORS)) + '}'
+            '@media (prefers-color-scheme:dark){:root{' + ''.join(f'--wk{i}:{d};' for i, (_, d) in enumerate(WEEK_COLORS)) + '}}'
+            + ''.join(f'svg .line.wk{i}{{stroke:var(--wk{i})}}svg .area.wk{i},svg .end.wk{i},svg .pt.wk{i}{{fill:var(--wk{i})}}'
+                      f'.lg i.wk{i}{{background:var(--wk{i})}}.wkc:has(.lg .k{i}:hover) svg .line:not(.wk{i}){{opacity:.12}}'
+                      for i in range(len(WEEK_COLORS))))
+
+
+def week_hourly_chart(today):
+    """Cars per hour today (thick line + area, up to now) over the same weekday in earlier
+    weeks (thin lines, up to WEEK_BACK, only days that have data). Colour = weeks back."""
+    days, hrs = [today], [cd.hourly(cd.events(today.isoformat()))]
+    for w in range(1, WEEK_BACK + 1):
+        d = today - timedelta(weeks=w)
+        evs = cd.events(d.isoformat())
+        if evs:
+            days.append(d)
+            hrs.append(cd.hourly(evs))
+    wk = [(today - d).days // 7 for d in days]
+    upto = datetime.now().hour + 1
+    tips = []
+    for h in range(24):
+        lines = [f'{today:%A}s {h:02d}:00–{h:02d}:59']
+        for i, (d, v) in enumerate(zip(days, hrs)):
+            if i == 0 and h >= upto:
+                continue
+            lines.append(f'{"Today" if i == 0 else f"{d:%a %d %b}"}: {v[h]}')
+        tips.append('\n'.join(lines))
+    chart = line_chart(hrs[0], [f'{i:02d}' for i in range(24)], tips, label_every=3, upto=upto,
+                       extra=[(v, f'wk{w}') for w, v in reversed(list(zip(wk[1:], hrs[1:])))], cls='wk0')
+    legend = ''.join(f'<span class="k{w}"><i class="wk{w}{" now" * (w == 0)}"></i>'
+                     f'{"Today" if w == 0 else f"{d:%a %d %b}"} <b>{sum(v)}</b></span>'
+                     for w, d, v in zip(wk, days, hrs))
+    return f'<div class="wkc">{chart}<div class="lg">{legend}</div></div>'
 
 
 def status_badge(kind, text):
@@ -359,7 +409,7 @@ def page(title, body, refresh=None, active=None, watch=None, snow=True, drive=No
                   f'{NAV_EMOJI[u] + " " if festive else ""}{t}</a>' for u, t in NAV)
     h1 = (f'<span class="wagon">{WAGON_SVG}</span><span>Car Counter'
           '<span class="tag">🛷 Sleigh spotting on our street</span></span>') if festive else 'Car Counter'
-    css = CSS + XMAS_CSS if festive else CSS
+    css = CSS + WEEK_CSS + (XMAS_CSS if festive else '')
     extra = ((LIGHTS if drive is None else '') + (SNOWFALL if snow else '')) if festive else ''
     if festive and drive is not None:
         body += DRIVE_JS % drive
@@ -572,6 +622,29 @@ def photos_section(p):
             f'{bar if len(evs) > 4 else ""}</div>')
 
 
+_day_counts = {}   # day -> (file stamps, count); past days rarely change, so stat instead of re-reading
+
+
+def day_count(d):
+    paths = [root / d / 'events.csv' for root in cd.read_roots()]
+    stamp = tuple((str(q), q.stat().st_mtime_ns, q.stat().st_size) for q in paths if q.exists())
+    hit = _day_counts.get(d)
+    if hit and hit[0] == stamp:
+        return hit[1]
+    n = len(cd.events(d))
+    _day_counts[d] = (stamp, n)
+    return n
+
+
+def season_total(today, today_count):
+    """(cars counted this season, first day counted). The season starts at cd.season_start;
+    the first day counted is the first day in it with data (counting began 27 Nov 2026)."""
+    start, t = cd.season_start(today).isoformat(), today.isoformat()
+    days = [d for d in cd.all_days() if start <= d < t]
+    first = date.fromisoformat(days[0]) if days else today
+    return today_count + sum(day_count(d) for d in days), first
+
+
 def dashboard(p=1):
     today = date.today()
     t = today.isoformat()
@@ -583,6 +656,7 @@ def dashboard(p=1):
     daily = line_chart(totals, [d.strftime('%d') for d in days],
                       [f'{d:%a %d %b} · {n} car{"s" * (n != 1)}' for d, n in zip(days, totals)], label_every=2)
     hour = sum(1 for e in evs if e['timestamp'][11:13] == f'{datetime.now():%H}')
+    season, season_from = season_total(today, len(evs))
     festive = xmas()
     kind, text, _, age = health_status()
     if festive and kind == 'good':
@@ -603,11 +677,12 @@ def dashboard(p=1):
     body = f"""
 <div class="card summary"><h2>Today · {today:%a %d %b %Y}</h2><div class="hero">
 <div><div class="big">{len(evs)}</div><div class="sub">{em('🚗')}cars today</div>{cheer}</div>
+<div><div class="big">{season:,}</div><div class="sub">{em('🎄')}this season<span class="muted"> · since {season_from:%-d %b}</span></div></div>
 <div><div class="mid">{hour}</div><div class="sub">{em('⏰')}this hour</div></div>
 <div><div class="mid">{yday}</div><div class="sub">{em('📆')}yesterday</div></div>
 <div><div class="mid">{last}</div><div class="sub">{em('🛷')}last car</div></div>{extra}
 <div class="status">{status}</div></div></div>
-{scene}<div class="row"><div class="card"><h2>{em('⭐')}Cars per hour · today</h2>{hourly_chart(evs, t)}<p><a href="/day/{t}">Today's events →</a></p></div>
+{scene}<div class="row"><div class="card"><h2>{em('⭐')}Cars per hour · today vs earlier {today:%A}s</h2>{week_hourly_chart(today)}<p><a href="/day/{t}">Today's events →</a></p></div>
 <div class="card"><h2>{em('❄️')}Cars per day · last 14 days</h2>{daily}<p><a href="/days">All days →</a></p></div></div>
 {photos_section(p)}"""
     if p > 1:   # browsing older photos: don't auto-refresh back to the newest

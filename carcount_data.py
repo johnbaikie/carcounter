@@ -258,6 +258,14 @@ def festive(theme, when=None):
     return md >= (m0, d0) or md <= (m1, d1)
 
 
+def season_start(when=None):
+    """First day of the current counting season: the latest XMAS_SEASON start on or before `when`."""
+    when = when or date.today()
+    (m0, d0), _ = XMAS_SEASON
+    start = date(when.year, m0, d0)
+    return start if when >= start else date(when.year - 1, m0, d0)
+
+
 def load_settings():
     """Defaults overlaid with valid values from CONFIG_PATH."""
     try:
