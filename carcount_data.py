@@ -196,6 +196,11 @@ SETTINGS = [
      'Never shut down this soon after the monitor starts, so you can log in and fix things.'),
     ('UPS_WAKE_AFTER_MIN', 'Power', 'Wake up after shutdown (min)', 'int', 30, 0, 1440, 'ups',
      'RTC alarm to power the Pi back on; it keeps running if mains is back. 0 = stay off.'),
+    ('UPS_COLD_CHARGE_STOP', 'Power', 'Stop charging when cold', 'bool', True, None, None, 'ups',
+     'Lithium cells must not be charged below 0 °C. Uses the CPU temperature (5-min average) as a '
+     'stand-in for the box temperature, as there is no battery temperature sensor.'),
+    ('UPS_CHARGE_MIN_CPU_C', 'Power', 'Stop charging below CPU temp (°C)', 'int', 10, 0, 40, 'ups',
+     'Charging resumes 5 °C above this. The CPU runs warmer than the batteries, so keep a margin above 0 °C.'),
     # Notifications: read by alerts.py (carcount-alerts.service) every check, no restart needed.
     ('ALERT_PROBLEMS', 'Notifications', 'Problems', 'bool', True, None, None, 'alerts',
      'Counter stopped, lidar or camera failure, beam blocked, USB drive missing, disk full, overheating.'),

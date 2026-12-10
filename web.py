@@ -927,6 +927,17 @@ def ups_code_status():
     return None
 
 
+def charging_text(st):
+    """Cold-charging cut-off state from ups_monitor (None if the monitor predates it)."""
+    if not st or 'charging' not in st:
+        return None
+    cpu = f'CPU avg {st["cpu_avg_c"]:.0f} °C' if st.get('cpu_avg_c') is not None else 'CPU temp n/a'
+    if st['charging']:
+        return 'on' + (f' · {cpu}, pauses below {st["charge_min_c"]} °C' if st.get('charge_min_c') is not None
+                       else ' · cold cut-off off')
+    return f'paused - too cold ({cpu}, resumes at {st["charge_min_c"] + 5} °C)'
+
+
 def power_card():
     svc = ups_service()
     st = cd.ups_state()
@@ -960,6 +971,7 @@ def power_card():
         stat('Pi input voltage', None if vin is None else f'{vin:.2f} V'),
         stat('UPS monitor', mon),
         stat('Low-battery shutdown', shut),
+        stat('Battery charging', charging_text(st) if svc['active'] else None),
     ])
     notes = []
     if st and st.get('direct'):
