@@ -11,7 +11,9 @@ Count cars passing the bottom of a cul-de-sac with a TF-Luna lidar beam, photogr
 - Geekworm X1202 UPS (4x18650). Fuel gauge I2C 0x36 (confirmed), power-loss on GPIO6, charge control GPIO16
   - EEPROM: PSU_MAX_CURRENT=5000, POWER_OFF_ON_HALT=1
   - Scripts cloned from https://github.com/suptronics/x120x (bat.py, pld.py, merged.py / *-trixie variants)
-  - BATTERIES NOT INSTALLED YET (arriving soon). Do not enable the x120x-ups systemd service until they are in and bat.py/pld.py are tested.
+  - Batteries installed 2026-11-28; bat.py/pld.py tested; carcount-ups ENABLED (root copy in /opt/carcount).
+    Mains-loss test passed. Not yet verified: RTC wake after a low-battery shutdown. Supply sags while charging
+    (UPS flickers mains<->battery) - suggested official 5.1 V/5 A PSU + short 5 A cable.
 - Fan: 80 mm 5 V fan on GPIO 5V/GND (always on, no tach -> fan_rpm 0 is normal). Optional: MOSFET on GPIO12 +
   dtoverlay=gpio-fan,gpiopin=12 (not done). Mount: hardware/pi_fan_mount.scad. Original fan connector is faulty
 - Storage: 123 GB USB drive (vfat, UUID 344F-1B4F) fstab-mounted at /mnt/carcount (nofail,flush; fstab backup /etc/fstab.bak-20261120)
@@ -40,11 +42,16 @@ Count cars passing the bottom of a cul-de-sac with a TF-Luna lidar beam, photogr
   Keys in ~/.config/carcount/pushover.json (600, never commit). State ~/.local/share/carcount/alerts-state.json,
   sent log alerts-log.jsonl. Unsent messages retried 6 h. `--once` dry run, `--test`. ups_monitor sends before shutdown.
 - ups_monitor.py: PLD + fuel gauge; shuts down only when on battery AND (low for N reads OR max time on battery);
-  sets RTC wakealarm first. UPS_* settings re-read from config.json when it changes (runs as root, no signal needed).
+  sets RTC wakealarm first. Cold-charge cut-off: GPIO16 high (= charging off) while 5-min avg CPU temp < UPS_CHARGE_MIN_CPU_C
+  (default 10, resumes +5 °C; re-enabled on exit); tests/test_ups.py. UPS_* settings re-read from config.json when it changes (runs as root, no signal needed).
   Writes /run/carcount-ups.json (state, pending shutdown, grace). `--once`, `--dry-run`
   Runs as ROOT from a root-owned copy in /opt/carcount (with alerts.py, carcount_data.py): `sudo sh scripts/install-ups.sh`
   installs/updates code + unit (hardened: ProtectHome=read-only etc.). Re-run after changing any of those 3 files;
   the Power page warns when the copy differs from ~/src. Never point the unit back at ~/src (carcount-writable -> root).
+- Nightly OS update (carcount-update.timer, 00:00, root): scripts/nightly-update.sh installed as
+  /usr/local/sbin/carcount-nightly-update by `sudo sh scripts/install-nightly-update.sh` (re-run after editing).
+  apt full-upgrade (confold), reboot only on success; skips if on battery. Writes /var/lib/carcount-update/last.{json,log};
+  alerts.py stays quiet about that planned restart and notifies once if the update failed. Does NOT pull repo code.
 - maintenance.py (hourly timer): SD fallback -> USB merge, photo retention (365 d / min free GB), summary_daily.csv, SQLite update
 - carcount_db.py: derived SQLite copy at ~/.local/share/carcount/carcount.db (ext4, WAL), incremental by file size/mtime,
   auto-rebuild on schema change or corruption. CSVs stay the source of truth. Web does not use it yet.
@@ -56,7 +63,7 @@ Count cars passing the bottom of a cul-de-sac with a TF-Luna lidar beam, photogr
 - Deploy code changes: Settings page > System card Restart buttons (import-check first), or
   kill $(systemctl show -p MainPID --value carcount[-web]) (Restart=always)
 - systemd/: carcount.service (Type=notify, WatchdogSec=60), carcount-web.service, carcount-maintenance.{service,timer},
-  carcount-alerts.service, carcount-ups.service (NOT enabled until batteries tested). Logs: journalctl -u carcount -f
+  carcount-alerts.service, carcount-ups.service, carcount-update.{service,timer}. Logs: journalctl -u carcount -f
 - Hardware watchdog already active by default (systemd RuntimeWatchdogUSec=1min)
 - sudo needs a password (since 2026-11-20 reboot) - Claude can't install units; user runs sudo commands
 - luna_camera.py: original prototype (superseded)
@@ -65,9 +72,9 @@ Count cars passing the bottom of a cul-de-sac with a TF-Luna lidar beam, photogr
 - 100 Hz reads; auto-calibrated baseline; blocked = shorter than baseline - margin OR signal lost for N frames; re-arm after stable target; long blockage = one event
 - Camera: manual focus, ms filenames, capture on writer thread (no serial stall)
 - CSV per event in date folders on USB with SD fallback; maintenance merges SD days back to USB (tests/test_fallback.py)
-- systemd: counter, web, maintenance timer ENABLED. carcount-ups installed, NOT enabled (batteries)
+- systemd: counter, web, alerts, maintenance timer, carcount-ups ENABLED; carcount-update.timer once installed
 - Still to verify on hardware: RTC wake after shutdown (Pi 5 + POWER_OFF_ON_HALT=1); real mains-loss test once batteries are in
-- Tests: python3 tests/test_detector.py; tests/test_fallback.py; tests/test_db.py; tests/test_alerts.py; tests/test_writer.py
+- Tests: python3 tests/test_detector.py; tests/test_fallback.py; tests/test_db.py; tests/test_alerts.py; tests/test_writer.py; tests/test_ups.py
   (tests must point USB_ROOT/SD_ROOT in BOTH carcounter and carcount_data at a temp dir - never the real drive)
 
 ## v2 / later

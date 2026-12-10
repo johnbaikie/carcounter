@@ -15,6 +15,7 @@ tmp = Path(tempfile.mkdtemp())
 alerts.STATE_PATH = tmp / 'state.json'
 cd.ALERT_LOG = tmp / 'log.jsonl'
 cd.PUSHOVER_PATH = tmp / 'pushover.json'
+alerts.UPDATE_PATH = tmp / 'update.json'
 
 sent = []
 net_down = [False]
@@ -181,6 +182,12 @@ alerts.Path = lambda p: type('P', (), {'read_text': lambda self: '120.0 0'})() i
 assert a.startup(settings) is False and take() == [], 'waits for the clock to sync'
 alerts.clock_synced = lambda: True
 alerts.Path = lambda p: type('P', (), {'read_text': lambda self: '120.0 0'})() if p == '/proc/uptime' else Path(p)
+import json as _json
+_boot = NOW[0] - timedelta(seconds=120)
+alerts.UPDATE_PATH.write_text(_json.dumps({'time': (_boot - timedelta(seconds=60)).timestamp(), 'status': 'ok',
+                                           'reboot': True, 'upgraded': 3, 'message': 'Upgraded 3 package(s), rebooting'}))
+assert a.startup(settings) is True and take() == [], 'nightly update restart is silent'
+alerts.UPDATE_PATH.unlink()
 a.startup(settings)
 m = take()
 assert len(m) == 1 and 'power cut?' in m[0][1], m
@@ -241,6 +248,16 @@ net_down[0] = False
 a.retry_outbox()
 assert 'USB' in take()[0][1] and a.state['outbox'] == []
 world['usb'] = True
+
+# failed nightly update: told once
+alerts.UPDATE_PATH.write_text(_json.dumps({'time': 1234, 'status': 'failed', 'reboot': False, 'upgraded': 0,
+                                           'message': 'apt-get update failed'}))
+a.check()
+m = [x for x in take() if 'Nightly update failed' in x[1]]
+assert len(m) == 1 and 'apt-get update failed' in m[0][1], m
+a.check()
+assert not [x for x in take() if 'Nightly update' in x[1]], 'once only'
+alerts.UPDATE_PATH.unlink()
 
 # state survives a restart; log written
 a.save(force=True)

@@ -1,0 +1,10 @@
+[Unit]
+Description=Car counter nightly OS update + reboot at midnight
+
+[Timer]
+OnCalendar=*-*-* 00:00:00
+# a missed midnight (Pi off) is skipped, not run at the next boot
+Persistent=false
+
+[Install]
+WantedBy=timers.target

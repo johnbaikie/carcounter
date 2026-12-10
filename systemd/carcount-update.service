@@ -1,0 +1,10 @@
+[Unit]
+Description=Car counter nightly OS update + reboot
+After=network-online.target time-sync.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+# Root-owned copy installed by scripts/install-nightly-update.sh - never run root code from ~/src.
+ExecStart=/usr/local/sbin/carcount-nightly-update
+TimeoutStartSec=2h

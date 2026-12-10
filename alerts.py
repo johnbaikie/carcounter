@@ -25,6 +25,14 @@ import carcount_data as cd
 
 API = 'https://api.pushover.net/1/messages.json'
 STATE_PATH = Path('/home/carcount/.local/share/carcount/alerts-state.json')
+UPDATE_PATH = Path('/var/lib/carcount-update/last.json')   # written by the nightly update (root)
+
+
+def update_state():
+    try:
+        return json.loads(UPDATE_PATH.read_text())
+    except (OSError, ValueError):
+        return None
 CHECK_EVERY_S = 30
 MAINS_STEADY_S = 60         # mains alerts only after this long on battery / back on mains (ignores flicker)
 SAVE_EVERY_S = 300          # also how precisely "last seen" is known after a power cut
@@ -234,14 +242,29 @@ class Alerts:
         seen = datetime.fromtimestamp(last)
         if seen >= boot - timedelta(seconds=60):
             return True                                     # we already ran this boot (service restarted)
+        upd = update_state()
+        if upd and upd.get('reboot') and boot.timestamp() - 900 <= upd.get('time', 0) <= boot.timestamp():
+            log.info('Restart was the nightly update (%s) - not notifying', upd.get('message'))
+            return True
         mins = (boot - seen).total_seconds() / 60
         self.notify(POWER, f'The Pi restarted at {boot:%H:%M}. Last seen running around {seen:%a %H:%M} '
                            f'(down about {mins:.0f} min){" - power cut?" if mins >= 5 else ""}.')
         return True
 
+    def check_update(self, cfg):
+        """Tell once about a failed nightly update (it leaves the Pi running, not rebooted)."""
+        upd = update_state()
+        if not upd or upd.get('status') != 'failed' or upd.get('time') == self.state.get('update_reported'):
+            return
+        self.state['update_reported'] = upd.get('time')
+        if cfg['ALERT_PROBLEMS']:
+            self.notify(PROBLEM, f'Nightly update failed - the Pi was not restarted. {upd.get("message", "")}'
+                                 ' Log: /var/lib/carcount-update/last.log')
+
     # ---------------------------------------------------------- every 30 s
     def check(self):
         cfg = cd.load_settings()
+        self.check_update(cfg)
         now = datetime.now()
         today = now.date()
         live = cd.live_state(max_age_s=15)

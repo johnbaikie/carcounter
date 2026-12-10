@@ -62,6 +62,9 @@ sudo systemctl enable --now carcount carcount-web carcount-alerts carcount-maint
 #   sudo python3 ~/src/ups_monitor.py --dry-run
 #   sudo sh ~/src/scripts/install-ups.sh        # root-owned copy in /opt/carcount + unit
 #   sudo systemctl enable --now carcount-ups
+# Nightly OS update + reboot at midnight (skipped on battery, no reboot if the update fails):
+#   sudo sh ~/src/scripts/install-nightly-update.sh
+#   sudo carcount-nightly-update --dry-run       # what would be upgraded
 # The monitor runs as root, so it runs from /opt/carcount, not ~/src. Re-run install-ups.sh
 # after changing ups_monitor.py, alerts.py or carcount_data.py (the Power page reminds you).
 ```
