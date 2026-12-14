@@ -8,6 +8,7 @@
   /settings        live sensor reading, tunable settings, recalibrate
 """
 
+import csv
 import html
 import ipaddress
 import socket
@@ -109,6 +110,20 @@ color:var(--ink);font-weight:600;text-decoration:none;white-space:nowrap}
 .navbtn:hover{border-color:var(--bar)}
 .navbtn.disabled{opacity:.35}
 @media (max-width:600px){.vbar{flex-wrap:wrap}.vtitle{order:-1;flex-basis:100%}.navbtn{flex:1;text-align:center}}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
+.chips a{padding:4px 10px;border-radius:999px;border:1px solid var(--axis);text-decoration:none;color:var(--ink);font-size:13px}
+.chips a.on{background:var(--bar);border-color:var(--bar);color:#fff}
+.review{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:16px;margin:12px 0}
+.rv{margin:0;padding:6px;border-radius:8px;border:2px solid transparent;transition:opacity .2s}
+.rv.cursor{border-color:var(--bar)}
+.rv.done{opacity:.45}
+.rv img{width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:6px;display:block;background:var(--grid)}
+.rv figcaption{font-size:13px;color:var(--ink2);margin:4px 0 6px}
+.rv .cur{font-weight:600;color:var(--ink)}
+.rv form{display:flex;flex-wrap:wrap;gap:4px}
+.rv button{padding:5px 9px;font-size:13px;font-weight:500}
+.rv button.on{background:var(--bar);border-color:var(--bar);color:#fff}
+kbd{font:inherit;font-size:12px;padding:0 5px;border:1px solid var(--axis);border-radius:4px}
 .msg{padding:10px 14px;border-radius:8px;margin-bottom:16px;border:1px solid var(--border);background:var(--surface)}
 fieldset{border:0;padding:0;margin:0}
 .field{display:grid;grid-template-columns:minmax(180px,260px) 140px 1fr;gap:4px 14px;align-items:center;
@@ -196,7 +211,7 @@ background:repeating-linear-gradient(90deg,#f2c94c 0 18px,transparent 18px 34px)
 """
 WAGON_SVG = (Path(__file__).resolve().parent / 'static' / 'wagon.svg').read_text().strip()
 WAGON_ICON = 'data:image/svg+xml,' + quote(WAGON_SVG)
-NAV_EMOJI = {'/': '🎄', '/days': '📅', '/settings': '⚙️', '/power': '🔋', '/alerts': '🔔', '/summary.csv': '📜'}
+NAV_EMOJI = {'/': '🎄', '/days': '📅', '/review': '🔍', '/settings': '⚙️', '/power': '🔋', '/alerts': '🔔', '/summary.csv': '📜'}
 # (left %, fall seconds, start delay s, size px, flake)
 SNOW = [(4, 14, 0, 14, '❄'), (11, 19, 6, 10, '❅'), (19, 16, 11, 16, '❆'), (27, 22, 3, 11, '❄'),
         (35, 17, 9, 13, '❅'), (44, 20, 1, 18, '❄'), (52, 15, 13, 10, '❆'), (60, 23, 5, 14, '❅'),
@@ -355,7 +370,7 @@ def status_badge(kind, text):
     return f'<span class="pill"><span class="dot" style="background:{color}"></span>{icon} {esc(text)}</span>'
 
 
-NAV = [('/', 'Today'), ('/days', 'All Days'), ('/settings', 'Settings'), ('/power', 'Power'),
+NAV = [('/', 'Today'), ('/days', 'All Days'), ('/review', 'Review'), ('/settings', 'Settings'), ('/power', 'Power'),
        ('/alerts', 'Alerts'), ('/summary.csv', 'Download Summary')]
 
 
@@ -720,6 +735,167 @@ def days_page():
     body = ('<div class="card"><h2>All days</h2><table><tr><th>Date</th><th>Cars</th><th>Busiest hour</th></tr>'
             + ''.join(rows) + '</table></div>')
     return page('All days', body, active='/days')
+
+
+# ---------------------------------------------------------------- vehicle type review
+# Tags live in <root>/<day>/vehicle_types.csv (photo, timestamp, type), written by the cleanup tools.
+VTYPES = [('car', 'Car', 'c'), ('suv', 'SUV', 's'), ('truck', 'Pickup', 'p'), ('van', 'Van', 'v'),
+          ('limo', 'Limo', 'l'), ('trolley', 'Trolley', 'r'), ('small_bus', 'Small bus', 'b'),
+          ('large_bus', 'Large bus', 'B'), ('motorcycle', 'Motorcycle', 'm'), ('unknown', 'Unknown', 'u'),
+          ('not_vehicle', 'Not a vehicle', 'x')]
+VTYPE_NAMES = {k: n for k, n, _ in VTYPES}
+TYPE_FIELDS = ['photo', 'timestamp', 'type']
+REVIEW_PER_PAGE = 24
+PHOTO_RE = re.compile(r'^[\w.-]+\.jpg$')
+_types_lock = threading.Lock()
+
+
+def types_file(day):
+    for root in cd.read_roots():
+        p = root / day / 'vehicle_types.csv'
+        if p.is_file():
+            return p
+    return None
+
+
+def read_types(day):
+    p = types_file(day)
+    if not p:
+        return []
+    try:
+        with open(p, newline='') as fh:
+            return list(csv.DictReader(fh))
+    except (OSError, csv.Error):
+        return []
+
+
+def set_type(day, photo, vtype):
+    """Retag one photo in that day's vehicle_types.csv. Returns an error message, or None when saved."""
+    if vtype not in VTYPE_NAMES:
+        return 'Unknown type'
+    with _types_lock:
+        p = types_file(day)
+        rows = read_types(day)
+        hit = next((r for r in rows if r.get('photo') == photo), None)
+        if not p or not hit:
+            return 'That photo has no tag to change'
+        hit['type'] = vtype
+        tmp = p.with_name(p.name + '.tmp')
+        try:
+            with open(tmp, 'w', newline='') as fh:
+                w = csv.DictWriter(fh, TYPE_FIELDS, extrasaction='ignore')
+                w.writeheader()
+                w.writerows(rows)
+                fh.flush()
+                os.fsync(fh.fileno())
+            os.replace(tmp, p)
+        except OSError as ex:
+            return f'Could not save: {ex.strerror or ex}'
+    return None
+
+
+def tagged_photos():
+    """[(day, type, event)] for every tagged photo that still exists, newest first."""
+    out = []
+    for d in cd.all_days():
+        tags = {r.get('photo'): r.get('type') for r in read_types(d)}
+        if not tags:
+            continue
+        for e in cd.events(d):
+            name = Path(e.get('photo') or '').name
+            if name in tags and photo_url(e['photo']):
+                out.append((d, tags[name], e))
+    out.sort(key=lambda x: x[2]['timestamp'], reverse=True)
+    return out
+
+
+def review_page(vtype='unknown', day='', before=''):
+    allp = tagged_photos()
+    counts = {}
+    for _, t, _ in allp:
+        counts[t] = counts.get(t, 0) + 1
+    want = [x for x in allp if x[1] == vtype]
+    days = {}
+    for d, _, _ in want:
+        days[d] = days.get(d, 0) + 1
+    if day:
+        want = [x for x in want if x[0] == day]
+    total = len(want)
+    if before:
+        want = [x for x in want if x[2]['timestamp'] < before]
+    shown = want[:REVIEW_PER_PAGE]
+
+    def url(**kw):
+        q = {'type': vtype, 'day': day, **kw}
+        return '/review?' + '&'.join(f'{k}={quote(v)}' for k, v in q.items() if v)
+    type_chips = ''.join(f'<a href="/review?type={k}"{" class=\"on\"" if k == vtype else ""}>{n} {counts.get(k, 0)}</a>'
+                         for k, n, _ in VTYPES if counts.get(k) or k == vtype)
+    day_chips = (f'<a href="{url(day="")}"{" class=\"on\"" if not day else ""}>All days {sum(days.values())}</a>'
+                 + ''.join(f'<a href="{url(day=d)}"{" class=\"on\"" if d == day else ""}>{date.fromisoformat(d):%a %d %b} {n}</a>'
+                           for d, n in sorted(days.items(), reverse=True)))
+    back = url(before=before)
+    cards = []
+    for d, t, e in shown:
+        name = Path(e['photo']).name
+        btns = ''.join(f'<button name="type" value="{k}"{" class=\"on\"" if k == t else ""} title="Key: {key}">{n}</button>'
+                       for k, n, key in VTYPES)
+        cards.append(f'<figure class="rv"><a href="{photo_url(e["photo"])}" target="_blank" title="Open full size">'
+                     f'<img loading="lazy" src="{photo_url(e["photo"], "thumb")}" alt="Vehicle at {esc(e["timestamp"][11:19])}"></a>'
+                     f'<figcaption>{date.fromisoformat(d):%a %d %b} {esc(e["timestamp"][11:19])} · #{esc(e["count_today"])}'
+                     f' · <a href="{view_url(e)}">neighbours</a> · <span class="cur">{esc(VTYPE_NAMES.get(t, t))}</span></figcaption>'
+                     f'<form method="post" action="/review/tag"><input type="hidden" name="day" value="{d}">'
+                     f'<input type="hidden" name="photo" value="{esc(name)}"><input type="hidden" name="back" value="{esc(back)}">'
+                     f'{btns}</form></figure>')
+    more = len(want) > len(shown)
+    bar = (f'<div class="vbar"><a class="navbtn" href="{url()}">↻ Newest</a>'
+           f'<div class="vtitle"><strong>{len(shown)} of {total} shown</strong>'
+           f'<span class="muted">tagged ones drop off when you reload</span></div>'
+           + (f'<a class="navbtn" href="{url(before=shown[-1][2]["timestamp"])}">Older ▶</a>' if more
+              else '<span class="navbtn disabled" aria-disabled="true">Older ▶</span>') + '</div>')
+    keys = ' · '.join(f'<kbd>{key}</kbd> {n}' for _, n, key in VTYPES)
+    body = f"""<div class="card"><h2>Review vehicle types · {esc(VTYPE_NAMES.get(vtype, vtype))}</h2>
+<p class="muted">Tap a type under a photo to tag it; it saves straight away. Click the photo for full size, or "neighbours"
+to step through the cars before and after it. Keyboard: the outlined photo takes {keys}, space skips.</p>
+<div class="chips">{type_chips}</div><div class="chips">{day_chips}</div>{bar}
+<div class="review">{''.join(cards) or '<p class="muted">Nothing left to review here. 🎉</p>'}</div>
+{bar if len(shown) > 6 else ''}</div>
+<script>
+const KEYS = {json.dumps({key: k for k, _, key in VTYPES})};
+const cards = () => [...document.querySelectorAll('.rv:not(.done)')];
+function focusNext() {{
+  document.querySelectorAll('.rv.cursor').forEach(c => c.classList.remove('cursor'));
+  const c = cards()[0];
+  if (c) {{ c.classList.add('cursor'); c.scrollIntoView({{block: 'nearest', behavior: 'smooth'}}); }}
+}}
+async function tag(fig, type) {{
+  const f = fig.querySelector('form'), body = new URLSearchParams(new FormData(f));
+  body.set('type', type); body.set('js', '1');
+  fig.classList.add('done');
+  try {{
+    const r = await fetch(f.action, {{method: 'POST', body}});
+    const d = await r.json();
+    if (!r.ok || d.error) throw new Error(d.error || r.status);
+    f.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.value === type));
+    fig.querySelector('.cur').textContent = d.label;
+  }} catch (e) {{
+    fig.classList.remove('done');
+    fig.querySelector('.cur').textContent = 'NOT saved: ' + e.message;
+  }}
+  focusNext();
+}}
+document.querySelectorAll('.rv form').forEach(f => f.addEventListener('submit', ev => {{
+  ev.preventDefault(); tag(f.closest('.rv'), ev.submitter.value);
+}}));
+document.addEventListener('keydown', ev => {{
+  if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
+  const c = document.querySelector('.rv.cursor');
+  if (!c) return;
+  if (ev.key === ' ') {{ ev.preventDefault(); c.classList.add('done'); return focusNext(); }}
+  if (KEYS[ev.key]) {{ ev.preventDefault(); tag(c, KEYS[ev.key]); }}
+}});
+focusNext();
+</script>"""
+    return page('Review vehicle types', body, active='/review', snow=False)
 
 
 def signal_counter(sig, unit='carcount'):
@@ -1300,6 +1476,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_html(dashboard(p))
             if path == '/days':
                 return self.send_html(days_page())
+            if path == '/review':
+                q = parse_qs(self.path.split('?', 1)[1]) if '?' in self.path else {}
+                vtype = q.get('type', ['unknown'])[0]
+                day = q.get('day', [''])[0]
+                return self.send_html(review_page(vtype if vtype in VTYPE_NAMES else 'unknown',
+                                                  day if cd.DAY_RE.match(day) else '', q.get('before', [''])[0][:30]))
             if path == '/settings':
                 q = parse_qs(self.path.split('?', 1)[1]) if '?' in self.path else {}
                 return self.send_html(settings_page(msg=q.get('msg', [None])[0]))
@@ -1351,6 +1533,20 @@ class Handler(BaseHTTPRequestHandler):
         try:
             n = min(int(self.headers.get('Content-Length') or 0), 100_000)
             form = parse_qs(self.rfile.read(n).decode(errors='replace'), keep_blank_values=True)
+            if self.path == '/review/tag':
+                f = {k: form.get(k, [''])[0] for k in ('day', 'photo', 'type', 'back', 'js')}
+                ok = cd.DAY_RE.match(f['day']) and PHOTO_RE.match(f['photo'])
+                err = set_type(f['day'], f['photo'], f['type']) if ok else 'Bad request'
+                if f['js']:
+                    data = json.dumps({'error': err, 'label': VTYPE_NAMES.get(f['type'], '')}).encode()
+                    self.send_response(400 if err else 200)
+                    self.send_header('Content-Type', 'application/json')
+                    self.send_header('Content-Length', str(len(data)))
+                    self.end_headers()
+                    return self.wfile.write(data)
+                back = f['back'] if f['back'].startswith('/review') else '/review'
+                return self.send_html(page('Not saved', f'<p class="msg">{esc(err)}</p><p><a href="{esc(back)}">Back</a></p>')) \
+                    if err else self.redirect(back)
             if self.path == '/alerts/keys':
                 return self.redirect('/alerts?msg=' + quote(save_keys(form)))
             if self.path == '/alerts/test':
