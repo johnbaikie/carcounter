@@ -79,7 +79,7 @@ def retention(root, dry):
         why = f'older than {PHOTO_KEEP_DAYS} days' if too_old else f'only {free:.1f} GB free'
         log.info('Deleting photos of %s (%s)', day, why)
         if not dry:
-            for sub in ('photos', 'thumbs'):
+            for sub in ('photos', 'thumbs', 'removed'):     # removed/ = photos of events taken out in review
                 shutil.rmtree(day / sub, ignore_errors=True)
     free = cd.disk_free_gb(root) or 0
     if free < min_free:

@@ -10,9 +10,15 @@ database is rebuilt from scratch.
   python3 carcount_db.py            update now
   python3 carcount_db.py --rebuild  delete and rebuild from all CSVs
 
-Tables: events, health (one row per CSV row, plus `day` and `source` columns),
-        sources (imported files). Views: daily (day, cars), hourly (day, hour, cars).
+Tables: events, health, removed, vehicle_types (one row per CSV row, plus `day` and
+        `source` columns), sources (imported files).
+        removed = <day>/removed.csv: events taken out by a photo review (people, double
+        counts...), with reason/removed_at; their photos are in <day>/removed/photos/.
+Views:  daily (day, cars), hourly (day, hour, cars),
+        all_events: every event ever logged, kept and removed, in time order, with
+        raw_count (position in the day before any cleanup), status, reason and type.
 Example:  SELECT hour, avg(cars) FROM hourly GROUP BY hour;
+          SELECT day, status, count(*) FROM all_events GROUP BY day, status;
 """
 
 import argparse
@@ -34,8 +40,20 @@ INTEGER = {'count_today', 'distance_cm', 'strength', 'min_distance_cm', 'baselin
            'sensor_errors', 'fan_rpm', 'ac_power'}
 REAL = {'duration_s', 'frames_per_s', 'valid_pct', 'lidar_temp_c', 'cpu_temp_c', 'disk_free_gb',
         'battery_v', 'battery_pct'}
-TABLES = {'events': ('events.csv', cd.EVENT_FIELDS), 'health': ('health.csv', cd.HEALTH_FIELDS)}
-SCHEMA_ID = hashlib.sha1(repr(sorted((t, f) for t, (_, f) in TABLES.items())).encode()).hexdigest()[:12]
+TYPE_FIELDS = ['photo', 'timestamp', 'type']                       # <day>/vehicle_types.csv (photo review)
+REMOVED_FIELDS = cd.EVENT_FIELDS + ['reason', 'type', 'removed_at', 'cleanup']   # <day>/removed.csv
+TABLES = {'events': ('events.csv', cd.EVENT_FIELDS), 'health': ('health.csv', cd.HEALTH_FIELDS),
+          'removed': ('removed.csv', REMOVED_FIELDS), 'vehicle_types': ('vehicle_types.csv', TYPE_FIELDS)}
+ALL_EVENTS = '''CREATE VIEW IF NOT EXISTS all_events AS
+WITH u AS (
+  SELECT e.day, e.timestamp, 'kept' AS status, NULL AS reason, t.type, e.count_today, e.distance_cm,
+         e.strength, e.min_distance_cm, e.duration_s, e.baseline_cm, e.photo, NULL AS removed_at
+  FROM events e LEFT JOIN vehicle_types t ON t.day = e.day AND t.timestamp = e.timestamp
+  UNION ALL
+  SELECT day, timestamp, 'removed', reason, type, count_today, distance_cm, strength, min_distance_cm,
+         duration_s, baseline_cm, photo, removed_at FROM removed)
+SELECT row_number() OVER (PARTITION BY day ORDER BY timestamp) AS raw_count, * FROM u'''
+SCHEMA_ID = hashlib.sha1(repr((sorted((t, f) for t, (_, f) in TABLES.items()), ALL_EVENTS)).encode()).hexdigest()[:12]
 
 
 def col_type(name):
@@ -76,6 +94,7 @@ def create_schema(con):
     con.execute('CREATE VIEW IF NOT EXISTS daily AS SELECT day, count(*) AS cars FROM events GROUP BY day')
     con.execute("CREATE VIEW IF NOT EXISTS hourly AS SELECT day, CAST(substr(timestamp, 12, 2) AS INTEGER) AS hour, "
                 "count(*) AS cars FROM events GROUP BY day, hour")
+    con.execute(ALL_EVENTS)
     con.execute("INSERT OR REPLACE INTO meta VALUES ('schema', ?)", (SCHEMA_ID,))
 
 

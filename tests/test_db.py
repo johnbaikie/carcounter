@@ -44,5 +44,16 @@ dbp.write_bytes(b'this is not a database' * 100)
 mt.update_db(dry=False)
 assert q('SELECT count(*) FROM events') == [(10,)]
 
+# removed.csv + vehicle_types.csv -> all_events has every event, kept and removed, in time order
+cd.append_csv(usb / '2026-01-01' / 'removed.csv', db.REMOVED_FIELDS,
+              {'timestamp': '2026-01-01T08:02:30.000', 'count_today': 3, 'photo': '', 'reason': 'double_count',
+               'removed_at': '2026-01-02T09:00:00'})
+cd.append_csv(usb / '2026-01-01' / 'vehicle_types.csv', db.TYPE_FIELDS,
+              {'photo': 'x.jpg', 'timestamp': '2026-01-01T08:03:00.000', 'type': 'suv'})
+assert db.update(path=dbp)['removed'] == 1
+assert q("SELECT status, count(*) FROM all_events GROUP BY status") == [('kept', 10), ('removed', 1)]
+assert q("SELECT raw_count, status, reason, type FROM all_events WHERE day='2026-01-01' AND raw_count BETWEEN 3 AND 5") == \
+    [(3, 'kept', None, None), (4, 'removed', 'double_count', None), (5, 'kept', None, 'suv')]
+
 shutil.rmtree(tmp)
 print('DB OK')

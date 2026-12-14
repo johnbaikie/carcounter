@@ -55,6 +55,11 @@ Count cars passing the bottom of a cul-de-sac with a TF-Luna lidar beam, photogr
 - maintenance.py (hourly timer): SD fallback -> USB merge, photo retention (365 d / min free GB), summary_daily.csv, SQLite update
 - carcount_db.py: derived SQLite copy at ~/.local/share/carcount/carcount.db (ext4, WAL), incremental by file size/mtime,
   auto-rebuild on schema change or corruption. CSVs stay the source of truth. Web does not use it yet.
+  Tables events, health, removed, vehicle_types; view all_events = every event ever logged (kept + removed,
+  raw_count, status, reason, type).
+- Removed events (photo review): <day>/removed.csv (original row + reason not_vehicle/double_count/
+  same_pass_repeat/reset, type, removed_at) and photos in <day>/removed/{photos,thumbs} (retention deletes it with the day's photos).
+  Remove events ONLY with ~/carcount_cleared/tools/clean.py <day> nv=.. dbl=.. rpt=.. (not in repo; also trims vehicle_types.csv)
 - web.py: LAN page on port 8080 (no auth): today (counts + one-line status, charts, photos), /day/<date>, /days,
   /view/<day>/<photo> (photo viewer: earlier/later buttons, arrow keys, swipe, crosses days),
   /settings (full status card, live beam reading, edit settings -> signals counter, recalibrate button),
